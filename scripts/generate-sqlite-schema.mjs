@@ -7,39 +7,24 @@ import { fileURLToPath } from "node:url";
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const migrationRoot = join(repositoryRoot, "packages/adapters/migrations");
 const generatedPath = join(repositoryRoot, "packages/adapters/src/sqlite/generated-migrations.ts");
-const documentationPath = join(repositoryRoot, "docs/2026-07-13-sqlite-schema.md");
 const databaseKinds = ["host", "supervisor"];
 const migrationFilePattern = /^(\d{4})_([a-z0-9_]+)\.sql$/u;
 
 const migrationsByKind = Object.fromEntries(
   databaseKinds.map((kind) => [kind, readMigrations(kind)]),
 );
-const outputs = new Map([
-  [generatedPath, renderGeneratedModule(migrationsByKind)],
-  [documentationPath, renderDocumentation(migrationsByKind)],
-]);
+const generatedModule = renderGeneratedModule(migrationsByKind);
 
 if (process.argv.includes("--check")) {
-  const stalePaths = [...outputs].flatMap(([path, expected]) => {
-    if (!existsSync(path)) {
-      return [path];
-    }
-    return readFileSync(path, "utf8") === expected ? [] : [path];
-  });
-  if (stalePaths.length > 0) {
-    process.stderr.write("Generated SQLite schema artifacts are out of date:\n");
-    for (const path of stalePaths) {
-      process.stderr.write(`${path}\n`);
-    }
+  if (!existsSync(generatedPath) || readFileSync(generatedPath, "utf8") !== generatedModule) {
+    process.stderr.write(`Generated SQLite migrations are out of date:\n${generatedPath}\n`);
     process.exit(1);
   }
   process.exit(0);
 }
 
-for (const [path, content] of outputs) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-}
+mkdirSync(dirname(generatedPath), { recursive: true });
+writeFileSync(generatedPath, generatedModule);
 
 function readMigrations(kind) {
   const directory = join(migrationRoot, kind);
@@ -104,36 +89,6 @@ function renderGeneratedModule(migrations) {
   return sections.join("\n");
 }
 
-function renderDocumentation(migrations) {
-  const sections = [
-    "# SQLite schema",
-    "",
-    "This file is generated from the canonical forward-only SQL migrations. Run `pnpm generate` after changing a migration.",
-    "",
-  ];
-  for (const kind of databaseKinds) {
-    sections.push(`## ${capitalize(kind)} database`, "");
-    for (const migration of migrations[kind]) {
-      const version = String(migration.version).padStart(4, "0");
-      sections.push(
-        `### ${version} ${migration.name}`,
-        "",
-        `SHA-256: \`${migration.checksum}\``,
-        "",
-        "```sql",
-        migration.sql.trimEnd(),
-        "```",
-        "",
-      );
-    }
-  }
-  return sections.join("\n");
-}
-
 function escapeTemplateLiteral(value) {
   return value.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${");
-}
-
-function capitalize(value) {
-  return `${value[0].toUpperCase()}${value.slice(1)}`;
 }
